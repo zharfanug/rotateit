@@ -91,6 +91,8 @@ If the log's folder can be written by a non-root user or group, logrotate refuse
 
 Glob paths can't contain spaces. Plain paths can.
 
+Log and archive paths can't contain `"`, `$`, `` ` ``, `\` or line breaks: logrotate runs the archive step as a shell script, where these characters would act as code.
+
 ## Update
 
 ```sh

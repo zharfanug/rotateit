@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.1 - 2026-12-24
+
+### Fixed
+- `add` refuses log and archive paths (`-f`, `-z`) that contain `"`, `$`, `` ` ``, `\` or a line break. Before, these went unchecked into the script logrotate runs after each rotation: `$(...)` in a path ran as a command, and archives could land in a different folder.
+- `ls` warns about existing configs whose paths contain these characters. Replace them with `rotateit add NAME ... -y`.
+
 ## v1.0.0 - 2026-12-04
 
 First release as a standalone tool (previously part of linux-helper).

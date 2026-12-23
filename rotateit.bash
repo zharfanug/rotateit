@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# rotateit v1.0.0 - https://github.com/zharfanug/rotateit
+# rotateit v1.0.1 - https://github.com/zharfanug/rotateit
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 TOOL_NAME=rotateit
 TOOL_REPO=zharfanug/rotateit
-TOOL_VERSION=1.0.0
+TOOL_VERSION=1.0.1
 
 # Logging and colors.
 
@@ -254,9 +254,12 @@ zn_install_files() {
   trap - EXIT INT TERM
 }
 
-# zn_install: fresh install from install.sh (always the newest code).
+# zn_install: fresh install from install.sh (always the newest code). The
+# installed copy then runs its own setup (tool_post_install), if it has any.
 zn_install() {
   zn_install_files
+  _zn_bin="$(zn_default_prefix)/bin/$TOOL_NAME"
+  "$_zn_bin" --post-install || die "Setup failed, fix the problem and run: $_zn_bin --post-install"
   is_root || zn_path_hint "$(zn_default_prefix)/bin"
 }
 
@@ -343,6 +346,15 @@ zn_post_update() {
   log "Updated to v$TOOL_VERSION"
 }
 
+# zn_post_install: runs in the installed copy right after install.sh put it
+# in place. Tools can define tool_post_install for setup (settings files,
+# hooks outside $PREFIX).
+zn_post_install() {
+  if command -v tool_post_install >/dev/null 2>&1; then
+    tool_post_install
+  fi
+}
+
 # Options every tool shares. Each tool defines show_help and calls
 # zn_common_opt "$@" before parsing its own arguments.
 
@@ -368,6 +380,11 @@ zn_common_opt() {
       zn_self_update
       exit $?
       ;;
+    --post-install)
+      # Internal, not in help: run by install.sh after installing.
+      zn_post_install
+      exit $?
+      ;;
     --post-update)
       # Internal, not in help: run by the previous version after -U.
       zn_post_update "$2"
@@ -381,6 +398,8 @@ zn_common_opt() {
 
 CONF_DIR=/etc/logrotate.d
 MARKER='# rotateit: '
+NL='
+'
 
 show_help() {
   cat <<EOF
@@ -410,7 +429,8 @@ add options:
   -c LEVEL        gzip level 1-9 (default: 9)
   -y              Replace an existing config without asking
 
-NAME may contain letters, digits, '_' and '-'.
+NAME may contain letters, digits, '_' and '-'. LOG_PATH and ARCHIVE_DIR
+can't contain " \$ \` \\ or line breaks.
 
 Options:
 $(zn_help_common)
@@ -432,6 +452,24 @@ validate_name() {
 
 require_root() {
   is_root || die "'$TOOL_NAME $1' must be run as root"
+}
+
+# has_unsafe_chars TEXT: true if TEXT has a character that still acts
+# inside double quotes in the shell script logrotate runs (lastaction):
+# " $ ` \ or a line break. Such a path would run as code, or archive to
+# the wrong folder.
+has_unsafe_chars() {
+  case $1 in
+    *'"'*|*'$'*|*'`'*|*\\*|*"$NL"*) return 0 ;;
+  esac
+  return 1
+}
+
+# check_path_chars WHAT PATH: die if PATH can't go in the config safely.
+check_path_chars() {
+  if has_unsafe_chars "$2"; then
+    die "$1 must not contain \" \$ \` \\ or a line break: $2"
+  fi
 }
 
 is_managed() {
@@ -546,7 +584,7 @@ cmd_add() {
   require_root add
 
   case $LOG_PATH in /*) ;; *) die "LOG_PATH must be absolute: $LOG_PATH" ;; esac
-  case $LOG_PATH in *'"'*) die "LOG_PATH must not contain '\"': $LOG_PATH" ;; esac
+  check_path_chars LOG_PATH "$LOG_PATH"
   case $LOG_PATH in
     *[*?[]*) HAS_GLOB=true ;;
     *) HAS_GLOB=false ;;
@@ -575,6 +613,7 @@ cmd_add() {
   ARCHIVE_DIR=${ARCHIVE_DIR:-$_log_dir/archives}
   ARCHIVE_DIR=${ARCHIVE_DIR%/}
   case $ARCHIVE_DIR in /*) ;; *) die "ARCHIVE_DIR must be absolute: $ARCHIVE_DIR" ;; esac
+  check_path_chars ARCHIVE_DIR "$ARCHIVE_DIR"
   SU_LINE=$(su_line "$_log_dir")
 
   CONF=$CONF_DIR/$NAME
@@ -617,6 +656,9 @@ cmd_ls() {
     # shellcheck disable=SC2016
     _arch=$(sed -n 's/^ *_\(archive_\)\{0,1\}dir="\(.*\)\/\$(date.*/\2/p' "$_f")
     [ "${_ret:--}" = - ] && _ret=forever || _ret="${_ret}d"
+    if has_unsafe_chars "$_path$_arch"; then
+      log_warn "${_f##*/}: its log or archive path has \" \$ \` or \\, which logrotate's script treats as code; recreate it with: $TOOL_NAME add ${_f##*/} -f ... -z ... -y"
+    fi
     printf '%s\t%s\t%s\t%s\n' "${_f##*/}" "$_path" "$_ret" "$_arch"
   done | awk -F '\t' '
     { for (i = 1; i <= 4; i++) { c[NR, i] = $i; if (length($i) > w[i]) w[i] = length($i) } }

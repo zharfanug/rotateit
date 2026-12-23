@@ -1,10 +1,10 @@
 #!/bin/sh
-# rotateit v1.0.0 - https://github.com/zharfanug/rotateit
+# rotateit v1.0.1 - https://github.com/zharfanug/rotateit
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 TOOL_NAME=rotateit
 TOOL_REPO=zharfanug/rotateit
-TOOL_VERSION=1.0.0
+TOOL_VERSION=1.0.1
 
 # Logging and colors.
 
@@ -254,9 +254,12 @@ zn_install_files() {
   trap - EXIT INT TERM
 }
 
-# zn_install: fresh install from install.sh (always the newest code).
+# zn_install: fresh install from install.sh (always the newest code). The
+# installed copy then runs its own setup (tool_post_install), if it has any.
 zn_install() {
   zn_install_files
+  _zn_bin="$(zn_default_prefix)/bin/$TOOL_NAME"
+  "$_zn_bin" --post-install || die "Setup failed, fix the problem and run: $_zn_bin --post-install"
   is_root || zn_path_hint "$(zn_default_prefix)/bin"
 }
 
@@ -343,6 +346,15 @@ zn_post_update() {
   log "Updated to v$TOOL_VERSION"
 }
 
+# zn_post_install: runs in the installed copy right after install.sh put it
+# in place. Tools can define tool_post_install for setup (settings files,
+# hooks outside $PREFIX).
+zn_post_install() {
+  if command -v tool_post_install >/dev/null 2>&1; then
+    tool_post_install
+  fi
+}
+
 # Options every tool shares. Each tool defines show_help and calls
 # zn_common_opt "$@" before parsing its own arguments.
 
@@ -366,6 +378,11 @@ zn_common_opt() {
       ;;
     -U)
       zn_self_update
+      exit $?
+      ;;
+    --post-install)
+      # Internal, not in help: run by install.sh after installing.
+      zn_post_install
       exit $?
       ;;
     --post-update)
